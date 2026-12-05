@@ -1,69 +1,97 @@
-# Cloud deployment
+# Deploy Smart Found AI to Railway
 
-SmartFind AI can be built as a Docker image. The container compiles the Java
-backend from `backend/src`, includes the existing MySQL Connector/J jar and
-serves the existing frontend from the same origin. The Windows `start.bat` and
-`start.ps1` scripts remain available for local development.
+The repository-root `Dockerfile` builds the Java backend with Java 17, copies
+the existing MySQL Connector/J jar, and serves the existing HTML, CSS, and
+JavaScript from the same process as the API. Railway detects this Dockerfile
+automatically. No separate frontend service, Node.js installation, Maven, or
+Gradle build is required.
 
-## Required configuration
+The Docker build compiles all Java sources in `backend/src/`, including
+`ApiServer.java`, and runs the server on the interface and port configured by
+the hosting platform. The frontend calls the API using same-origin `/api`
+paths.
 
-Set these environment variables in the hosting platform's service settings.
-Do not commit production credentials to the repository.
+## Deploy from GitHub
 
-| Variable | Required | Description |
-| --- | --- | --- |
-| `PORT` | Platform-provided | HTTP port assigned by the hosting platform. Defaults to `8080` for local/container use. |
-| `SMARTFIND_DB_URL` | Yes | JDBC URL for the managed MySQL database, including its database name. |
-| `SMARTFIND_DB_USER` | Yes | MySQL account used by the application. |
-| `SMARTFIND_DB_PASSWORD` | Yes | Password for that MySQL account. |
+1. In Railway, create a project and choose **Deploy from GitHub repo**.
+   Select `sirikotipranathi-cmd/Smart-Found-AI` and the branch to deploy.
+2. Keep the service root directory at the repository root. Railway will detect
+   and build the root-level `Dockerfile`.
+3. In the same Railway project, add a MySQL database service. Keep it private;
+   the application connects over Railway's private network and does not need
+   public database access.
+4. Add the database environment-variable references listed below to the
+   application service.
+5. Deploy the application. In the app service's **Settings → Networking**,
+   generate a public domain.
+6. Optionally set the service health-check path to `/api/test`. After the
+   deployment is healthy, open `https://<generated-domain>/` and check
+   `https://<generated-domain>/api/test`.
 
-For example, the URL has the form
-`jdbc:mysql://<mysql-host>:3306/<database>?useSSL=true&serverTimezone=UTC`.
-Use the connection options and TLS settings required by your MySQL provider.
-The existing local defaults in `DBConnection` are intended for development,
-not cloud deployments.
+Railway supplies the `PORT` environment variable. The backend reads it and
+binds to `0.0.0.0`; do not hardcode a port in the Railway service. The Dockerfile
+exposes `8080` as its local/default port, while the Java server uses `8080`
+when `PORT` is absent.
 
-Create the named database in the managed MySQL service before starting the
-application, and grant the configured account the table creation, alteration,
-read, write, update, and delete permissions needed by the app. At startup,
-the existing schema initializer creates or updates the `users`, `items`,
-`notifications`, and `handover_requests` tables. If the named database does
-not exist, its existing fallback attempts `CREATE DATABASE`, which may require
-additional privileges from the provider. Keep the managed database persistent;
-report and account data, including report images, is stored in MySQL.
+## Application environment variables
 
-## Build and run
+Add these three variables to the **application service** in Railway. The
+examples assume the database service is named `MySQL`; if it has another name,
+replace `MySQL` in each `${{MySQL.VARIABLE}}` reference with that service's
+name. Railway resolves these references at runtime, so database credentials
+do not need to be copied into source files.
 
-Build from the repository root:
+| Variable | Value |
+| --- | --- |
+| `SMARTFIND_DB_URL` | `jdbc:mysql://${{MySQL.MYSQLHOST}}:${{MySQL.MYSQLPORT}}/${{MySQL.MYSQLDATABASE}}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC` |
+| `SMARTFIND_DB_USER` | `${{MySQL.MYSQLUSER}}` |
+| `SMARTFIND_DB_PASSWORD` | `${{MySQL.MYSQLPASSWORD}}` |
+
+These references use the MySQL service's `MYSQLHOST`, `MYSQLPORT`,
+`MYSQLDATABASE`, `MYSQLUSER`, and `MYSQLPASSWORD` variables. Keep the database
+and application services in the same Railway project/environment so the
+private hostname resolves.
+
+`PORT` is supplied by Railway and is not one of the database variables to
+copy. If configuring a different host, provide its assigned `PORT` and the
+application will use it.
+
+The existing local `localhost` URL and root-user defaults in
+`backend/src/DBConnection.java` are only fallbacks for local development.
+Railway production must have all three `SMARTFIND_DB_*` variables set as above.
+The Docker image sets `SMARTFIND_WEB_ROOT=/app`, so it does not depend on a
+local computer path. The Windows `start.bat` and `start.ps1` scripts remain for
+local development and are not used by the container.
+
+## Database setup and persistence
+
+Railway's MySQL service provides the database named by `MYSQLDATABASE`. The
+application's existing startup initializer creates or updates the
+`users`, `items`, `notifications`, and `handover_requests` tables inside that
+database. Its database account must have the needed table create/alter and
+data read/write permissions. The configured database itself should exist
+before the app starts; the app's fallback attempt to create a missing database
+may not be permitted by a managed database provider.
+
+Keep the Railway MySQL service and its storage persistent. User accounts,
+reports, notifications, handover requests, and report images are stored there.
+Configure database backups in Railway before relying on the service for
+important data.
+
+## Local checks and limitations
+
+To build the image locally from the repository root:
 
 ```sh
-docker build -t smartfind-ai .
+docker build -t smart-found-ai .
 ```
 
-For a local container, provide the database values and publish the default
-port:
+For local development, set `SMARTFIND_DB_URL`, `SMARTFIND_DB_USER`, and
+`SMARTFIND_DB_PASSWORD` for your local MySQL instance and run `start.bat`.
+Do not use production database credentials in local files or commit secret
+values.
 
-```sh
-docker run --rm -p 8080:8080 \
-  -e PORT=8080 \
-  -e SMARTFIND_DB_URL="jdbc:mysql://<mysql-host>:3306/<database>?useSSL=true&serverTimezone=UTC" \
-  -e SMARTFIND_DB_USER="<database-user>" \
-  -e SMARTFIND_DB_PASSWORD="<database-password>" \
-  smartfind-ai
-```
-
-On a cloud platform, deploy the image built from this Dockerfile, configure
-the three `SMARTFIND_DB_*` variables as secrets/settings, and allow the
-platform to supply `PORT`. The server binds to all network interfaces on that
-port. The frontend and API are served by the same process, and the frontend's
-existing relative `/api` requests therefore continue to use the deployed
-origin. A simple readiness check is `GET /api/test`.
-
-## Runtime behavior to account for
-
-Authentication tokens are currently held in process memory. Run one
-application instance to preserve the existing session behavior: restarting
-the instance clears active sessions, and requests routed to multiple
-instances may not recognize a token created by another instance. Supporting
-multiple replicas or durable sessions would require a separate session-storage
-change.
+Authentication tokens are currently stored in server memory. Use one app
+instance: a restart clears active sessions, and multiple instances may not
+recognize sessions created by another instance. Durable/shared session storage
+would require an application change.

@@ -1,5 +1,7 @@
 .git
 .vscode
+.env
+.env.*
 backend/classes/
 backend/out/
 *.class
