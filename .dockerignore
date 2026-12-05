@@ -1,0 +1,5 @@
+.git
+.vscode
+backend/classes/
+backend/out/
+*.class

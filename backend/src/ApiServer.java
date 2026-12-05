@@ -50,7 +50,7 @@ public class ApiServer {
 
         int port = Integer.parseInt(setting("PORT", "8080"));
         HttpServer server = HttpServer.create(
-                new InetSocketAddress("127.0.0.1", port), 0);
+                new InetSocketAddress("0.0.0.0", port), 0);
         server.setExecutor(Executors.newFixedThreadPool(12));
 
         server.createContext("/api/test", exchange -> handleApi(exchange, () -> {
@@ -76,7 +76,7 @@ public class ApiServer {
         server.createContext("/", ApiServer::serveStatic);
 
         server.start();
-        System.out.println("SmartFind AI server running at http://127.0.0.1:"
+        System.out.println("SmartFind AI server listening on 0.0.0.0:"
                 + port);
     }
 
